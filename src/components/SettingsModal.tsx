@@ -37,7 +37,8 @@ import {
   Crown,
   Users,
   Droplets,
-  HardDrive
+  HardDrive,
+  GitBranch
 } from 'lucide-react'
 import type { AutoTuneStrategy, AutoTuneParams } from '@/lib/autotune'
 import {
@@ -49,12 +50,16 @@ import {
 import { getFeedbackStats } from '@/lib/autotune-feedback'
 import type { ObfuscationTechnique } from '@/lib/parseltongue'
 import { getAvailableTechniques, DEFAULT_TRIGGERS } from '@/lib/parseltongue'
+import { listToolCapableModels } from '@/lib/agentClient'
+import type { AgentModelOption } from '@/lib/agentClient'
+import { listRepos, formatGitHubError } from '@/lib/github'
+import type { GitHubRepo } from '@/lib/github'
 
 interface SettingsModalProps {
   onClose: () => void
 }
 
-type SettingsTab = 'api' | 'prompt' | 'appearance' | 'privacy' | 'liquid' | 'autotune' | 'parseltongue' | 'stm' | 'memory' | 'ultraplinian' | 'consortium' | 'plan' | 'data'
+type SettingsTab = 'api' | 'prompt' | 'appearance' | 'privacy' | 'liquid' | 'autotune' | 'parseltongue' | 'stm' | 'memory' | 'ultraplinian' | 'consortium' | 'agent' | 'plan' | 'data'
 
 export function SettingsModal({ onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('api')
@@ -152,6 +157,12 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               onClick={() => setActiveTab('consortium')}
             />
             <TabButton
+              icon={<GitBranch className="w-4 h-4" />}
+              label="Agent"
+              active={activeTab === 'agent'}
+              onClick={() => setActiveTab('agent')}
+            />
+            <TabButton
               icon={<Crown className="w-4 h-4" />}
               label="Plan"
               active={activeTab === 'plan'}
@@ -178,6 +189,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             {activeTab === 'memory' && <MemoryTab />}
             {activeTab === 'ultraplinian' && <UltraplinianTab />}
             {activeTab === 'consortium' && <ConsortiumTab />}
+            {activeTab === 'agent' && <AgentTab />}
             {activeTab === 'plan' && <PlanTab />}
             {activeTab === 'data' && <DataTab />}
           </div>
@@ -1879,6 +1891,175 @@ function ConsortiumTab() {
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+// ── Agent Settings Tab ────────────────────────────────────────────
+
+function AgentTab() {
+  const {
+    apiKey,
+    ultraplinianApiUrl,
+    ultraplinianApiKey,
+    githubToken,
+    setGithubToken,
+    agentEnabled,
+    setAgentEnabled,
+    agentRepo,
+    setAgentRepo,
+    agentModel,
+    setAgentModel,
+  } = useStore()
+
+  const proxyMode = !apiKey && !!ultraplinianApiUrl && !!ultraplinianApiKey
+
+  const [showToken, setShowToken] = useState(false)
+  const [localToken, setLocalToken] = useState(githubToken)
+  const [savedToken, setSavedToken] = useState(false)
+
+  const [repos, setRepos] = useState<GitHubRepo[]>([])
+  const [reposLoading, setReposLoading] = useState(false)
+  const [reposError, setReposError] = useState<string | null>(null)
+
+  const [models, setModels] = useState<AgentModelOption[]>([])
+
+  const handleTokenBlur = () => {
+    if (localToken !== githubToken) {
+      setGithubToken(localToken)
+      setSavedToken(true)
+      setTimeout(() => setSavedToken(false), 2000)
+    }
+  }
+
+  useEffect(() => {
+    if (!githubToken) {
+      setRepos([])
+      return
+    }
+    setReposLoading(true)
+    setReposError(null)
+    listRepos(githubToken)
+      .then((result) => setRepos(result))
+      .catch((err) => setReposError(err instanceof Error ? err.message : formatGitHubError(0)))
+      .finally(() => setReposLoading(false))
+  }, [githubToken])
+
+  useEffect(() => {
+    if (!apiKey) {
+      setModels([])
+      return
+    }
+    listToolCapableModels(apiKey)
+      .then((result) => setModels(result))
+      .catch(() => setModels([]))
+  }, [apiKey])
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h3 className="text-lg font-semibold mb-1">Agent Mode</h3>
+        <p className="text-sm theme-secondary mb-4">
+          Point a model at one of your GitHub repos. It reads and writes files through a tool-calling loop and opens a pull request when done.
+        </p>
+      </div>
+
+      {proxyMode ? (
+        <ToggleSetting
+          label="Enable Agent Mode"
+          description="Agent mode needs a personal OpenRouter key — it is not available in proxy mode (no key, using the shared API server)."
+          enabled={false}
+          onChange={() => {}}
+        />
+      ) : (
+        <ToggleSetting
+          label="Enable Agent Mode"
+          description="Run an autonomous task against a chosen repo and land the result as a pull request."
+          enabled={agentEnabled}
+          onChange={setAgentEnabled}
+        />
+      )}
+
+      <div>
+        <label className="text-sm font-semibold mb-2 block">GitHub Token</label>
+        <p className="text-sm theme-secondary mb-2">
+          Stored locally, never sent to G0DM0D3 servers. Create one with repo and pull-request scopes at{' '}
+          <a
+            href="https://github.com/settings/tokens"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="theme-primary underline"
+          >
+            github.com/settings/tokens
+          </a>
+        </p>
+        <div className="relative">
+          <input
+            type={showToken ? 'text' : 'password'}
+            value={localToken}
+            onChange={(e) => setLocalToken(e.target.value)}
+            onBlur={handleTokenBlur}
+            placeholder="ghp_..."
+            className="w-full px-4 py-3 pr-20 bg-theme-dim border border-theme-primary rounded-lg
+              focus:outline-none focus:glow-box"
+          />
+          <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+            {savedToken && (
+              <span className="flex items-center gap-1 text-xs text-green-500">
+                <Check className="w-3 h-3" />
+                Saved
+              </span>
+            )}
+            <button
+              onClick={() => setShowToken(!showToken)}
+              className="p-1 hover:theme-primary transition-colors"
+              aria-label={showToken ? 'Hide token' : 'Show token'}
+            >
+              {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <label className="text-sm font-semibold mb-2 block">Repository</label>
+        {reposLoading && <p className="text-xs theme-secondary">Loading repositories...</p>}
+        {reposError && <p className="text-xs text-red-400">{reposError}</p>}
+        <select
+          value={agentRepo ?? ''}
+          onChange={(e) => setAgentRepo(e.target.value || null)}
+          className="w-full px-4 py-3 bg-theme-dim border border-theme-primary rounded-lg
+            focus:outline-none focus:glow-box font-mono text-sm"
+        >
+          <option value="">Select a repository...</option>
+          {repos.map((repo) => (
+            <option key={repo.fullName} value={repo.fullName}>{repo.fullName}</option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="text-sm font-semibold mb-2 block">Model</label>
+        <select
+          value={agentModel}
+          onChange={(e) => setAgentModel(e.target.value)}
+          className="w-full px-4 py-3 bg-theme-dim border border-theme-primary rounded-lg
+            focus:outline-none focus:glow-box font-mono text-sm"
+        >
+          {models.length > 0 ? (
+            models.map((model) => (
+              <option key={model.id} value={model.id}>{model.name}</option>
+            ))
+          ) : (
+            <option value={agentModel || 'anthropic/claude-3.5-sonnet'}>
+              {agentModel || 'anthropic/claude-3.5-sonnet'}
+            </option>
+          )}
+        </select>
+        <p className="text-xs theme-secondary mt-2">
+          Only models that support tool-calling are listed here.
+        </p>
+      </div>
     </div>
   )
 }
