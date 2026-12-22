@@ -96,21 +96,48 @@ itself once a pull request is open for review. No per-step approval.
 
 ## What's decided (the how)
 
+- **`openrouter.ts` is not touched.** Tool-calling (request `tools`
+  param, `tool_calls` on the assistant response, `tool` role messages)
+  has no precedent anywhere in this codebase today, and the existing
+  `Message`/`sendMessage` shape doesn't support it. Rather than extend
+  the shared chat path that normal chat/ULTRAPLINIAN/consortium already
+  depend on — risking a regression there, and conflicting with the
+  stated non-goal of leaving those flows alone — `agent.ts` gets its
+  own self-contained request/response types and makes its own `fetch`
+  calls to OpenRouter's chat-completions endpoint, duplicating the
+  small amount of auth-header/error-handling boilerplate it needs
+  rather than sharing it.
 - **New lib, `src/lib/github.ts`**: thin REST wrapper (mirrors the
   shape of `openrouter.ts`) over the GitHub API: list repos for the
   token, get a repo's default branch, create a branch, get/put file
   contents, open a PR. Plain `fetch`, token in `Authorization: Bearer`.
 - **New lib, `src/lib/agent.ts`**: the tool-calling loop itself. Defines
   the tool schema (`list_files`, `read_file`, `write_file`, `finish`),
-  drives repeated calls through `openrouter.ts`'s chat-completions
-  function with `tools` set, dispatches each tool call to `github.ts`,
-  feeds results back as tool messages, and on `finish` creates the
-  branch/commit(s)/PR. Caps on loop iterations and file sizes to keep
-  it from running away.
+  drives its own repeated OpenRouter calls (see above) with `tools`
+  set, dispatches each tool call to `github.ts`, feeds results back as
+  tool messages, and on `finish` creates the branch/commit(s)/PR. Caps
+  on loop iterations and file sizes to keep it from running away.
+  - Each submission is a fresh, independent run: a new task prompt
+    (just the text typed into the input at submit time — it does not
+    inherit the surrounding chat thread's prior messages) starts a new
+    branch/PR from scratch. Sending a follow-up after a PR has opened
+    starts an unrelated second run, not a continuation of the first —
+    continuing an existing PR is out of scope for v1.
+  - Only one run at a time: submitting while a run is active is not
+    supported, the same way ULTRAPLINIAN disables the input while
+    racing. Store state for an in-progress run (status/current
+    step/log lines) is a single flat slice, not something keyed by
+    run id.
+- **Proxy-mode users (no personal OpenRouter key, relying on the
+  self-hosted server's shared key via `sendMessageViaProxy`) cannot use
+  Agent mode** — it's a direct consequence of Agent mode being
+  client-only with no server involvement at all. The AGENT toggle is
+  disabled (not hidden) with a short explanation when in proxy mode, so
+  it's discoverable but clearly gated, rather than silently missing.
 - **Store additions** (`src/store/index.ts`): `githubToken: string`,
   `agentEnabled: boolean`, `agentRepo: string | null`,
-  `agentModel: string`, plus per-run transient state (status, current
-  step, log lines) — same persistence pattern as existing fields.
+  `agentModel: string`, plus the single in-progress-run slice above —
+  same persistence pattern as existing fields.
 - **Settings**: a "GitHub" section in `SettingsModal.tsx` next to the
   OpenRouter key section — token field, a link to GitHub's token-scopes
   page, and the repo picker (populated by calling `github.ts`'s list
