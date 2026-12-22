@@ -175,6 +175,14 @@ export interface AppState {
   /** Whether a race is currently in progress */
   ultraplinianRacing: boolean
 
+  // Agent mode state
+  githubToken: string
+  agentEnabled: boolean
+  agentRepo: string | null
+  agentModel: string
+  agentStatus: 'idle' | 'running' | 'done' | 'error'
+  agentLog: string[]
+
   // Computed
   currentConversation: Conversation | null
 
@@ -258,6 +266,15 @@ export interface AppState {
   setUltraplinianProgress: (responded: number, total: number) => void
   setUltraplinianRacing: (racing: boolean) => void
   resetUltraplinianRace: () => void
+
+  // Agent mode actions
+  setGithubToken: (token: string) => void
+  setAgentEnabled: (enabled: boolean) => void
+  setAgentRepo: (repo: string | null) => void
+  setAgentModel: (model: string) => void
+  setAgentStatus: (status: 'idle' | 'running' | 'done' | 'error') => void
+  appendAgentLog: (line: string) => void
+  resetAgentRun: () => void
 
   // Backup / restore
   restoreBackup: (data: Record<string, unknown>) => void
@@ -416,6 +433,14 @@ export const useStore = create<AppState>()(
       ultraplinianModelsResponded: 0,
       ultraplinianModelsTotal: 0,
       ultraplinianRacing: false,
+
+      // Agent mode initial state
+      githubToken: '',
+      agentEnabled: false,
+      agentRepo: null,
+      agentModel: '',
+      agentStatus: 'idle' as const,
+      agentLog: [],
 
       // Computed getter
       get currentConversation() {
@@ -711,6 +736,14 @@ export const useStore = create<AppState>()(
         ultraplinianModelsResponded: 0, ultraplinianModelsTotal: 0, ultraplinianRacing: false,
       }),
 
+      setGithubToken: (githubToken) => set({ githubToken }),
+      setAgentEnabled: (agentEnabled) => set({ agentEnabled }),
+      setAgentRepo: (agentRepo) => set({ agentRepo }),
+      setAgentModel: (agentModel) => set({ agentModel }),
+      setAgentStatus: (agentStatus) => set({ agentStatus }),
+      appendAgentLog: (line) => set((s) => ({ agentLog: [...s.agentLog, line] })),
+      resetAgentRun: () => set({ agentStatus: 'idle', agentLog: [] }),
+
       // Restore from a full backup export — only sets keys that exist in the import
       restoreBackup: (data) => set((state) => {
         const next: Record<string, unknown> = {}
@@ -770,6 +803,11 @@ export const useStore = create<AppState>()(
         ultraplinianTier: state.ultraplinianTier,
         ultraplinianApiUrl: state.ultraplinianApiUrl,
         ultraplinianApiKey: state.ultraplinianApiKey,
+        // Agent mode persistence
+        githubToken: state.githubToken,
+        agentEnabled: state.agentEnabled,
+        agentRepo: state.agentRepo,
+        agentModel: state.agentModel,
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {

@@ -54,7 +54,8 @@ describe('runAgent', () => {
 
     const secondCallMessages = vi.mocked(agentClient.callAgentModel).mock.calls[1][2]
     const toolResult = secondCallMessages.find((m: any) => m.tool_call_id === '1')
-    expect(toolResult.content).toMatch(/not found/i)
+    expect(toolResult).toBeDefined()
+    expect(toolResult!.content).toMatch(/not found/i)
   })
 
   it('rejects a write over the size cap without calling putFileContent', async () => {
