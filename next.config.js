@@ -1,6 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Directories covered by `npm run lint` and the lint pass in `npm run build`
+  eslint: {
+    dirs: ['src', 'api', 'functions', 'research'],
+  },
   // Enable static export for GitHub Pages
   output: 'export',
   // Disable image optimization for static export

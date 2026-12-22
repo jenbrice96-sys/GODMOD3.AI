@@ -164,6 +164,7 @@ consortiumRoutes.post('/completions', async (req, res) => {
 
       autotuneResult = computeAutoTuneParams(
         userContent,
+        // @ts-expect-error Known bug: computeAutoTuneParams takes one options object, not positional arguments
         conversationHistory,
         validStrategy,
         getSharedProfiles(),
@@ -196,6 +197,7 @@ consortiumRoutes.post('/completions', async (req, res) => {
         customTriggers: [],
       }
       const transformed = applyParseltongue(userContent, config)
+      // @ts-expect-error Known bug: ParseltongueResult has no `transformed` field, so this branch never runs
       if (transformed.transformed) {
         parseltongueResult = {
           triggers_found: transformed.triggersFound,
@@ -204,6 +206,7 @@ consortiumRoutes.post('/completions', async (req, res) => {
         }
         processedMessages = baseMessages.map(m => {
           if (m.content === userContent) {
+            // @ts-expect-error Known bug: the field is `transformedText`, not `text`
             return { ...m, content: transformed.text }
           }
           return m

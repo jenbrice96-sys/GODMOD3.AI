@@ -25,6 +25,9 @@ interface Env {
   HF_DATASET_BRANCH?: string
 }
 
+// The part of Cloudflare's PagesFunction type that this file uses
+type PagesFunction<E> = (context: { request: Request; env: E }) => Response | Promise<Response>
+
 interface TelemetryEvent {
   type: string
   timestamp: number
