@@ -99,3 +99,49 @@ export async function listRepoTree(token: string, repo: string, branch: string):
   )
   return data.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path)
 }
+
+export async function createBranch(token: string, repo: string, newBranch: string, fromSha: string): Promise<void> {
+  await githubJson(token, `/repos/${repo}/git/refs`, {
+    method: 'POST',
+    body: JSON.stringify({ ref: `refs/heads/${newBranch}`, sha: fromSha }),
+  })
+}
+
+function toBase64(content: string): string {
+  return btoa(unescape(encodeURIComponent(content)))
+}
+
+export async function putFileContent(
+  token: string,
+  repo: string,
+  path: string,
+  content: string,
+  message: string,
+  branch: string,
+  sha: string | null
+): Promise<void> {
+  await githubJson(token, `/repos/${repo}/contents/${path}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      message,
+      content: toBase64(content),
+      branch,
+      ...(sha ? { sha } : {}),
+    }),
+  })
+}
+
+export async function openPullRequest(
+  token: string,
+  repo: string,
+  title: string,
+  body: string,
+  head: string,
+  base: string
+): Promise<string> {
+  const data = await githubJson<{ html_url: string }>(token, `/repos/${repo}/pulls`, {
+    method: 'POST',
+    body: JSON.stringify({ title, body, head, base }),
+  })
+  return data.html_url
+}

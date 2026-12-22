@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { listRepos, getDefaultBranch, getRefSha, getFileContent, listRepoTree, formatGitHubError } from './github'
+import { listRepos, getDefaultBranch, getRefSha, getFileContent, listRepoTree, formatGitHubError, createBranch, putFileContent, openPullRequest } from './github'
 
 describe('github.ts', () => {
   beforeEach(() => { global.fetch = vi.fn() })
@@ -55,5 +55,38 @@ describe('github.ts', () => {
       ] }),
     })
     expect(await listRepoTree('tok', 'me/repo', 'main')).toEqual(['src/a.ts', 'src/b.ts'])
+  })
+
+  it('createBranch POSTs a new ref from the given sha', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+    await createBranch('tok', 'me/repo', 'agent/x', 'abc123')
+    const [url, init] = (fetch as any).mock.calls[0]
+    expect(url).toContain('/repos/me/repo/git/refs')
+    expect(JSON.parse(init.body)).toEqual({ ref: 'refs/heads/agent/x', sha: 'abc123' })
+  })
+
+  it('createBranch surfaces a 422 (branch already exists) as a thrown error', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: false, status: 422, json: async () => ({ message: 'Reference already exists' }) })
+    await expect(createBranch('tok', 'me/repo', 'agent/x', 'abc123')).rejects.toThrow(/already exists/)
+  })
+
+  it('putFileContent base64-encodes content and includes sha only when updating', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({}) })
+    await putFileContent('tok', 'me/repo', 'a.txt', 'hello', 'msg', 'agent/x', 'oldsha')
+    const body = JSON.parse((fetch as any).mock.calls[0][1].body)
+    expect(body).toMatchObject({ message: 'msg', branch: 'agent/x', sha: 'oldsha' })
+    expect(atob(body.content)).toBe('hello')
+
+    ;(fetch as any).mockClear()
+    await putFileContent('tok', 'me/repo', 'new.txt', 'hi', 'msg', 'agent/x', null)
+    const createBody = JSON.parse((fetch as any).mock.calls[0][1].body)
+    expect(createBody.sha).toBeUndefined()
+  })
+
+  it('openPullRequest returns the created PR html_url', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ html_url: 'https://github.com/me/repo/pull/1' }) })
+    const url = await openPullRequest('tok', 'me/repo', 'title', 'body', 'agent/x', 'main')
+    expect(url).toBe('https://github.com/me/repo/pull/1')
+    expect(JSON.parse((fetch as any).mock.calls[0][1].body)).toEqual({ title: 'title', body: 'body', head: 'agent/x', base: 'main' })
   })
 })
