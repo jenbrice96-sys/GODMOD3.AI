@@ -9,6 +9,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "typecheck:legacy": "tsc -p tsconfig.legacy.json",
     "api": "tsx api/server.ts",
     "api:dev": "tsx watch api/server.ts",
     "test": "vitest run"
