@@ -240,11 +240,14 @@ export function ChatInput() {
       abortControllerRef.current = new AbortController()
 
       // ── AGENT PATH: autonomous repo task → pull request ────────────
-      if (agentEnabled) {
-        if (proxyMode || !agentRepo || !githubToken) {
+      // Skipped entirely in proxy mode (agent mode needs a personal OpenRouter key),
+      // so chat falls through to the normal/standard path below instead of getting
+      // stuck behind a toggle the Settings UI already shows as disabled.
+      if (agentEnabled && !proxyMode) {
+        if (!agentRepo || !githubToken || !agentModel) {
           addMessage(currentConversationId, {
             role: 'assistant',
-            content: '**Agent Mode:** set a GitHub token and choose a repo in Settings → Agent first. Agent mode also needs a personal OpenRouter key — it is not available in proxy mode.',
+            content: '**Agent Mode:** choose a GitHub token, repo, and model in Settings → Agent first.',
             model: 'agent',
             persona: persona.id,
           })
@@ -262,21 +265,20 @@ export function ChatInput() {
         })
         const log: string[] = []
 
-        const result = await runAgent({
+        await runAgent({
           task: originalMessage,
           apiKey,
           model: agentModel,
           githubToken,
           repo: agentRepo,
+          signal: abortControllerRef.current.signal,
           onStep: (line) => {
             log.push(line)
             appendAgentLog(line)
-            updateMessageContent(currentConversationId, assistantMsgId, log.join('\n'))
+            updateMessageContent(currentConversationId, assistantMsgId, log.join('\n\n'))
           },
         })
 
-        log.push(`Opened PR: ${result.prUrl}`)
-        updateMessageContent(currentConversationId, assistantMsgId, log.join('\n'))
         setAgentStatus('done')
         setIsStreaming(false)
         return

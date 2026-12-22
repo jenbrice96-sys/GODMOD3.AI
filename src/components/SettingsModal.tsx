@@ -2046,15 +2046,14 @@ function AgentTab() {
           className="w-full px-4 py-3 bg-theme-dim border border-theme-primary rounded-lg
             focus:outline-none focus:glow-box font-mono text-sm"
         >
+          {!agentModel && <option value="">Select a model...</option>}
           {models.length > 0 ? (
             models.map((model) => (
               <option key={model.id} value={model.id}>{model.name}</option>
             ))
-          ) : (
-            <option value={agentModel || 'anthropic/claude-3.5-sonnet'}>
-              {agentModel || 'anthropic/claude-3.5-sonnet'}
-            </option>
-          )}
+          ) : agentModel ? (
+            <option value={agentModel}>{agentModel}</option>
+          ) : null}
         </select>
         <p className="text-xs theme-secondary mt-2">
           Only models that support tool-calling are listed here.

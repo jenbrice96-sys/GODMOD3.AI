@@ -34,6 +34,18 @@ describe('github.ts', () => {
     await expect(getRefSha('tok', 'me/repo', 'main')).rejects.toThrow(/token/i)
   })
 
+  it('formatGitHubError: a 404 always mentions possible scope issues, even though GitHub sends its own message', () => {
+    const msg = formatGitHubError(404, 'Not Found')
+    expect(msg).toMatch(/scope|access/i)
+    expect(msg).toContain('Not Found')
+  })
+
+  it('formatGitHubError: a 422 includes GitHub\'s per-field error details, not just the summary', () => {
+    const msg = formatGitHubError(422, 'Validation Failed', [{ message: 'sha wasn\'t supplied' }])
+    expect(msg).toContain('Validation Failed')
+    expect(msg).toContain("sha wasn't supplied")
+  })
+
   it('getFileContent decodes base64 content and returns the blob sha', async () => {
     const b64 = btoa(unescape(encodeURIComponent('hello world')))
     ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ content: b64, sha: 'filesha' }) })

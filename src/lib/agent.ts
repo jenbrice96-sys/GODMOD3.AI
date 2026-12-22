@@ -181,7 +181,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     defaultBranch,
     signal
   )
-  onStep(`Opened PR: ${prUrl}`)
+  onStep(`Opened PR: [${prUrl}](${prUrl})`)
 
   return { prUrl, branch }
 }

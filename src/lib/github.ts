@@ -32,15 +32,24 @@ async function githubJson<T>(token: string, path: string, init?: RequestInit): P
   const res = await githubFetch(token, path, init)
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(formatGitHubError(res.status, body.message))
+    throw new Error(formatGitHubError(res.status, body.message, body.errors))
   }
   return res.json()
 }
 
 /**
  * Maps GitHub API error responses to specific, actionable user-facing messages.
+ * GitHub almost always sends its own `message` (and sometimes a per-field
+ * `errors[]` on 422s), so these are appended as context rather than replaced —
+ * a `message || friendlyText` fallback would nearly always skip the friendly
+ * text entirely.
  */
-export function formatGitHubError(status: number, message?: string): string {
+export function formatGitHubError(status: number, message?: string, errors?: { message?: string }[]): string {
+  const detail = [message, ...(errors ?? []).map((e) => e.message).filter(Boolean)]
+    .filter(Boolean)
+    .join('; ')
+  const withDetail = (text: string) => (detail ? `${text} (GitHub said: "${detail}")` : text)
+
   if (status === 401) {
     return 'Your GitHub token is invalid or expired. Go to Settings → Agent and enter a valid token from [github.com/settings/tokens](https://github.com/settings/tokens).'
   }
@@ -48,18 +57,18 @@ export function formatGitHubError(status: number, message?: string): string {
     return 'GitHub denied the request — you may be rate-limited, or your token may lack the needed scope (repo contents and pull requests).'
   }
   if (status === 404) {
-    return message || 'The repository, branch, or file was not found on GitHub.'
+    return withDetail('The repository, branch, or file was not found — or your token lacks access to it. Check its scopes at [github.com/settings/tokens](https://github.com/settings/tokens).')
   }
   if (status === 409) {
-    return message || 'GitHub reported a conflicting change (the branch or file moved under us).'
+    return withDetail('GitHub reported a conflicting change (the branch or file moved under us).')
   }
   if (status === 422) {
-    return message || 'GitHub rejected the request as invalid.'
+    return withDetail('GitHub rejected the request as invalid.')
   }
   if (status >= 500) {
     return 'GitHub is experiencing server issues. Try again in a moment.'
   }
-  return message || `GitHub API error (${status})`
+  return withDetail(`GitHub API error (${status})`)
 }
 
 export interface GitHubRepo {
@@ -102,7 +111,7 @@ async function fetchContentsEntry(token: string, repo: string, path: string, ref
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(formatGitHubError(res.status, body.message))
+    throw new Error(formatGitHubError(res.status, body.message, body.errors))
   }
   const data = await res.json()
   if (Array.isArray(data)) {

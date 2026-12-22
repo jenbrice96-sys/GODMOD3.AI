@@ -33,6 +33,7 @@ describe('runAgent', () => {
     expect(github.createBranch).toHaveBeenCalledWith('t', 'me/repo', result.branch, 'basesha', undefined)
     expect(github.putFileContent).toHaveBeenCalledWith('t', 'me/repo', 'README.md', 'hi', expect.any(String), result.branch, null, undefined)
     expect(github.openPullRequest).toHaveBeenCalledWith('t', 'me/repo', expect.any(String), expect.any(String), result.branch, 'main', undefined)
+    expect(steps[steps.length - 1]).toBe(`Opened PR: [${result.prUrl}](${result.prUrl})`)
   })
 
   it('stops immediately and rejects when a GitHub write call fails, without calling finish logic', async () => {
