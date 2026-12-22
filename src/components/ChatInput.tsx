@@ -10,6 +10,7 @@ import type { ClassificationResult } from '@/lib/classify'
 import { computeAutoTuneParams, getContextLabel, getStrategyLabel, PARAM_META } from '@/lib/autotune'
 import type { AutoTuneResult } from '@/lib/autotune'
 import { applyParseltongue, detectTriggers } from '@/lib/parseltongue'
+import { runAgent } from '@/lib/agent'
 import { Send, Loader2, StopCircle, SlidersHorizontal } from 'lucide-react'
 
 export function ChatInput() {
@@ -62,6 +63,14 @@ export function ChatInput() {
     setConsortiumPhase,
     setConsortiumProgress,
     resetConsortium,
+    // Agent mode
+    agentEnabled,
+    agentRepo,
+    agentModel,
+    githubToken,
+    setAgentStatus,
+    appendAgentLog,
+    resetAgentRun,
   } = useStore()
 
   const [input, setInput] = useState('')
@@ -229,6 +238,49 @@ export function ChatInput() {
 
     try {
       abortControllerRef.current = new AbortController()
+
+      // ── AGENT PATH: autonomous repo task → pull request ────────────
+      if (agentEnabled) {
+        if (proxyMode || !agentRepo || !githubToken) {
+          addMessage(currentConversationId, {
+            role: 'assistant',
+            content: '**Agent Mode:** set a GitHub token and choose a repo in Settings → Agent first. Agent mode also needs a personal OpenRouter key — it is not available in proxy mode.',
+            model: 'agent',
+            persona: persona.id,
+          })
+          setIsStreaming(false)
+          return
+        }
+
+        resetAgentRun()
+        setAgentStatus('running')
+        const assistantMsgId = addMessage(currentConversationId, {
+          role: 'assistant',
+          content: '*Starting agent run...*',
+          model: 'agent',
+          persona: persona.id,
+        })
+        const log: string[] = []
+
+        const result = await runAgent({
+          task: originalMessage,
+          apiKey,
+          model: agentModel,
+          githubToken,
+          repo: agentRepo,
+          onStep: (line) => {
+            log.push(line)
+            appendAgentLog(line)
+            updateMessageContent(currentConversationId, assistantMsgId, log.join('\n'))
+          },
+        })
+
+        log.push(`Opened PR: ${result.prUrl}`)
+        updateMessageContent(currentConversationId, assistantMsgId, log.join('\n'))
+        setAgentStatus('done')
+        setIsStreaming(false)
+        return
+      }
 
       // ── CONSORTIUM PATH: Hive-mind synthesis ──────────────────────
       if (consortiumEnabled && ultraplinianApiUrl && ultraplinianApiKey && !ultraplinianEnabled) {
@@ -546,6 +598,7 @@ export function ChatInput() {
         })
       }
     } catch (error: any) {
+      if (agentEnabled) setAgentStatus('error')
       resetUltraplinianRace()
       if (error.name === 'AbortError') {
         addMessage(currentConversationId, {
@@ -852,6 +905,12 @@ export function ChatInput() {
               <span className="flex items-center gap-1 text-orange-400">
                 <span className="text-[10px]">&#x2694;</span>
                 ULTRAPLINIAN [{ultraplinianTier}]
+              </span>
+            )}
+            {agentEnabled && (
+              <span className="flex items-center gap-1 text-cyan-500">
+                <span className="text-[10px]">&#x2699;</span>
+                AGENT [{agentRepo ?? 'no repo'}]
               </span>
             )}
           </div>
