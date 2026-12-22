@@ -1,0 +1,38 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Screener</title>
+<style>
+:root{color-scheme:light}
+body{font:16px system-ui;max-width:640px;margin:2rem auto;padding:0 1rem;color:#111;background:#fff}
+form{display:grid;gap:.6rem}
+label{display:grid;gap:.25rem;font-size:.9rem;color:#333}
+input,button{font:inherit;padding:.5rem}
+button{justify-self:start}
+li{margin:.5rem 0}
+small{color:#666}
+sup a,sup span{margin-left:2px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+@media (max-width:520px){.row{grid-template-columns:1fr}}
+</style>
+<h1>Screener</h1>
+<form id=f>
+<label>Phone number <input id=p placeholder="+1 555 123 4567" required autocomplete="tel"></label>
+<div class=row>
+<label>First name <input id=fn placeholder="Optional" autocomplete="given-name"></label>
+<label>Last name <input id=ln placeholder="Optional" autocomplete="family-name"></label>
+</div>
+<label>Username / alias <input id=u placeholder="Optional" autocomplete="username"></label>
+<label>Email <input id=em type=email placeholder="Optional" autocomplete="email"></label>
+<button>Check</button>
+</form>
+<ul id=l></ul><small id=c></small>
+<script>
+f.onsubmit=async ev=>{ev.preventDefault();l.textContent='…';
+const q=new URLSearchParams({phone:p.value,first_name:fn.value,last_name:ln.value,username:u.value,email:em.value});
+const r=await(await fetch('/api/lookup?'+q)).json();
+c.textContent=r.caveat+(r.summary.mode==='raw'?' (Showing raw facts: model unavailable or output failed citation check.)':'');
+l.replaceChildren(...r.summary.items.map(it=>{const li=document.createElement('li');
+li.append(it.text);const sup=document.createElement('sup');
+for(const c of it.cites){const el=document.createElement(c.url?'a':'span');el.textContent=`[${c.n}]`;
+if(c.url){el.href=c.url;el.target='_blank';el.rel='noopener noreferrer';el.title=c.url}else el.title=c.source;sup.append(el)}
+li.append(' ',sup);return li}))}
+</script>
