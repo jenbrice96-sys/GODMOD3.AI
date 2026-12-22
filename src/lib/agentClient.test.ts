@@ -32,6 +32,43 @@ describe('agentClient.ts', () => {
     await expect(callAgentModel('bad', 'm', [])).rejects.toThrow(/API key/i)
   })
 
+  it('callAgentModel throws a clear error when the response has no choices', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    await expect(callAgentModel('key', 'm', [])).rejects.toThrow(/no response/i)
+  })
+
+  it('callAgentModel treats empty-string tool arguments as no arguments instead of throwing', async () => {
+    ;(fetch as any).mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: {
+        content: null,
+        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_files', arguments: '' } }],
+      } }] }),
+    })
+    const turn = await callAgentModel('key', 'm', [])
+    expect(turn.toolCalls).toEqual([{ id: 'call_1', name: 'list_files', arguments: {} }])
+  })
+
+  it('callAgentModel surfaces malformed tool-call JSON as a parseError on that call instead of throwing', async () => {
+    ;(fetch as any).mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: {
+        content: null,
+        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'write_file', arguments: '{not json' } }],
+      } }] }),
+    })
+    const turn = await callAgentModel('key', 'm', [])
+    expect(turn.toolCalls).toHaveLength(1)
+    expect(turn.toolCalls[0].parseError).toMatch(/json/i)
+  })
+
+  it('callAgentModel forwards an AbortSignal to fetch so Stop can cancel an in-flight model call', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'hi' } }] }) })
+    const controller = new AbortController()
+    await callAgentModel('key', 'm', [], controller.signal)
+    expect((fetch as any).mock.calls[0][1].signal).toBe(controller.signal)
+  })
+
   it('listToolCapableModels keeps only models advertising tools support', async () => {
     ;(fetch as any).mockResolvedValue({
       ok: true,

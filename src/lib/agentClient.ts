@@ -7,6 +7,8 @@ export interface AgentToolCall {
   id: string
   name: string
   arguments: Record<string, unknown>
+  /** Set instead of throwing when the model's tool-call JSON couldn't be parsed. */
+  parseError?: string
 }
 
 export interface AgentMessage {
@@ -71,7 +73,7 @@ export const AGENT_TOOLS = [
   },
 ] as const
 
-export async function callAgentModel(apiKey: string, model: string, messages: AgentMessage[]): Promise<AgentModelTurn> {
+export async function callAgentModel(apiKey: string, model: string, messages: AgentMessage[], signal?: AbortSignal): Promise<AgentModelTurn> {
   const response = await fetch(OPENROUTER_CHAT_URL, {
     method: 'POST',
     headers: {
@@ -81,6 +83,7 @@ export async function callAgentModel(apiKey: string, model: string, messages: Ag
       'X-Title': 'GODMOD3.AI',
     },
     body: JSON.stringify({ model, messages, tools: AGENT_TOOLS }),
+    signal,
   })
 
   if (!response.ok) {
@@ -89,13 +92,19 @@ export async function callAgentModel(apiKey: string, model: string, messages: Ag
   }
 
   const data = await response.json()
+  if (!data.choices || data.choices.length === 0) {
+    throw new Error('No response from model')
+  }
   const message = data.choices[0].message
 
-  const toolCalls: AgentToolCall[] = (message.tool_calls ?? []).map((call: any) => ({
-    id: call.id,
-    name: call.function.name,
-    arguments: JSON.parse(call.function.arguments),
-  }))
+  const toolCalls: AgentToolCall[] = (message.tool_calls ?? []).map((call: any) => {
+    const raw = call.function.arguments
+    try {
+      return { id: call.id, name: call.function.name, arguments: raw ? JSON.parse(raw) : {} }
+    } catch {
+      return { id: call.id, name: call.function.name, arguments: {}, parseError: `Could not parse JSON arguments for ${call.function.name}.` }
+    }
+  })
 
   return { content: message.content ?? null, toolCalls }
 }

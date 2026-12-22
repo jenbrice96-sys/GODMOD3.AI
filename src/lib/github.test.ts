@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { listRepos, getDefaultBranch, getRefSha, getFileContent, listRepoTree, formatGitHubError, createBranch, putFileContent, openPullRequest } from './github'
+import { listRepos, getDefaultBranch, getRefSha, getFileContent, getFileSha, listRepoTree, formatGitHubError, createBranch, putFileContent, openPullRequest } from './github'
 
 describe('github.ts', () => {
   beforeEach(() => { global.fetch = vi.fn() })
@@ -43,6 +43,57 @@ describe('github.ts', () => {
   it('getFileContent returns null on 404 instead of throwing', async () => {
     ;(fetch as any).mockResolvedValue({ ok: false, status: 404, json: async () => ({ message: 'Not Found' }) })
     expect(await getFileContent('tok', 'me/repo', 'missing.txt', 'main')).toBeNull()
+  })
+
+  it('getFileContent rejects a path containing ".." without ever calling fetch', async () => {
+    await expect(getFileContent('tok', 'me/repo', '../pulls/1/merge', 'main')).rejects.toThrow(/invalid.*path/i)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('getFileContent percent-encodes special characters in the path', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: false, status: 404, json: async () => ({}) })
+    await getFileContent('tok', 'me/repo', 'docs/C#/a.md?x', 'main')
+    const url = (fetch as any).mock.calls[0][0]
+    expect(url).toContain('docs/C%23/a.md%3Fx')
+  })
+
+  it('requests bypass the HTTP cache so a write is never masked by a stale GET', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ default_branch: 'main' }) })
+    await getDefaultBranch('tok', 'me/repo')
+    const init = (fetch as any).mock.calls[0][1]
+    expect(init.cache).toBe('no-store')
+  })
+
+  it('getDefaultBranch forwards an AbortSignal so Stop can cancel an in-flight GitHub call', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ default_branch: 'main' }) })
+    const controller = new AbortController()
+    await getDefaultBranch('tok', 'me/repo', controller.signal)
+    expect((fetch as any).mock.calls[0][1].signal).toBe(controller.signal)
+  })
+
+  it('getFileContent rejects a directory path with a recognizable error instead of crashing', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ([{ name: 'a.ts', type: 'file' }, { name: 'b.ts', type: 'file' }]) })
+    await expect(getFileContent('tok', 'me/repo', 'src', 'main')).rejects.toThrow(/directory/i)
+  })
+
+  it('getFileContent rejects non-UTF-8 (binary) content with a recognizable error instead of crashing', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ content: '////', sha: 'filesha' }) })
+    await expect(getFileContent('tok', 'me/repo', 'image.png', 'main')).rejects.toThrow(/binary|utf-8/i)
+  })
+
+  it('getFileSha reads sha without decoding content, so it works for binary files and directories', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ content: '////', sha: 'filesha' }) })
+    expect(await getFileSha('tok', 'me/repo', 'image.png', 'main')).toBe('filesha')
+  })
+
+  it('getFileSha returns null on 404 instead of throwing', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: false, status: 404, json: async () => ({ message: 'Not Found' }) })
+    expect(await getFileSha('tok', 'me/repo', 'missing.txt', 'main')).toBeNull()
+  })
+
+  it('putFileContent rejects a path containing ".." without ever calling fetch', async () => {
+    await expect(putFileContent('tok', 'me/repo', '../pulls/1/merge', 'x', 'msg', 'agent/x', null)).rejects.toThrow(/invalid.*path/i)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('listRepoTree returns only blob paths, recursively', async () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as github from './github'
 import * as agentClient from './agentClient'
 import { runAgent } from './agent'
+import type { AgentToolCall } from './agentClient'
 
 vi.mock('./github')
 vi.mock('./agentClient')
@@ -23,15 +24,15 @@ describe('runAgent', () => {
     vi.mocked(agentClient.callAgentModel)
       .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'write_file', arguments: { path: 'README.md', content: 'hi' } }] })
       .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
-    vi.mocked(github.getFileContent).mockResolvedValue(null)
+    vi.mocked(github.getFileSha).mockResolvedValue(null)
     vi.mocked(github.putFileContent).mockResolvedValue(undefined)
 
     const result = await runAgent(base)
 
     expect(result.prUrl).toBe('https://github.com/me/repo/pull/9')
-    expect(github.createBranch).toHaveBeenCalledWith('t', 'me/repo', result.branch, 'basesha')
-    expect(github.putFileContent).toHaveBeenCalledWith('t', 'me/repo', 'README.md', 'hi', expect.any(String), result.branch, null)
-    expect(github.openPullRequest).toHaveBeenCalledWith('t', 'me/repo', expect.any(String), expect.any(String), result.branch, 'main')
+    expect(github.createBranch).toHaveBeenCalledWith('t', 'me/repo', result.branch, 'basesha', undefined)
+    expect(github.putFileContent).toHaveBeenCalledWith('t', 'me/repo', 'README.md', 'hi', expect.any(String), result.branch, null, undefined)
+    expect(github.openPullRequest).toHaveBeenCalledWith('t', 'me/repo', expect.any(String), expect.any(String), result.branch, 'main', undefined)
   })
 
   it('stops immediately and rejects when a GitHub write call fails, without calling finish logic', async () => {
@@ -75,5 +76,111 @@ describe('runAgent', () => {
 
     await expect(runAgent(base)).rejects.toThrow(/iteration/i)
     expect(agentClient.callAgentModel).toHaveBeenCalledTimes(25)
+  })
+
+  it('iteration-limit error names the abandoned branch so it can be cleaned up', async () => {
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValue({ content: null, toolCalls: [{ id: 'x', name: 'list_files', arguments: {} }] })
+    vi.mocked(github.listRepoTree).mockResolvedValue([])
+
+    await expect(runAgent(base)).rejects.toThrow(/godmod3-agent\//)
+  })
+
+  it('rejects a write to a path outside the repo as a tool error, without ever calling putFileContent', async () => {
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'write_file', arguments: { path: '../pulls/1/merge', content: 'x' } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    expect(github.putFileContent).not.toHaveBeenCalled()
+    const secondCallMessages = vi.mocked(agentClient.callAgentModel).mock.calls[1][2]
+    const toolResult = secondCallMessages.find((m: any) => m.tool_call_id === '1')
+    expect(toolResult!.content).toMatch(/invalid.*path/i)
+  })
+
+  it('returns a recoverable tool result (not a thrown error) when reading a directory or binary file', async () => {
+    vi.mocked(github.getFileContent).mockRejectedValue(new Error('File is a directory, not a file: src'))
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'read_file', arguments: { path: 'src' } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    const secondCallMessages = vi.mocked(agentClient.callAgentModel).mock.calls[1][2]
+    const toolResult = secondCallMessages.find((m: any) => m.tool_call_id === '1')
+    expect(toolResult!.content).toMatch(/directory/i)
+  })
+
+  it('still rejects and stops the run on a genuine GitHub read failure (e.g. 403)', async () => {
+    vi.mocked(github.getFileContent).mockRejectedValue(new Error('GitHub denied the request'))
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'read_file', arguments: { path: 'a.ts' } }] })
+
+    await expect(runAgent(base)).rejects.toThrow(/denied/i)
+  })
+
+  it('looks up the existing sha via getFileSha (not getFileContent) before overwriting a file', async () => {
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'write_file', arguments: { path: 'README.md', content: 'hi' } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+    vi.mocked(github.getFileSha).mockResolvedValue('oldsha')
+    vi.mocked(github.putFileContent).mockResolvedValue(undefined)
+
+    await runAgent(base)
+
+    expect(github.getFileSha).toHaveBeenCalledWith('t', 'me/repo', 'README.md', expect.any(String), undefined)
+    expect(github.getFileContent).not.toHaveBeenCalled()
+    expect(github.putFileContent).toHaveBeenCalledWith('t', 'me/repo', 'README.md', 'hi', expect.any(String), expect.any(String), 'oldsha', undefined)
+  })
+
+  it('skips opening a pull request when the model finishes without writing anything', async () => {
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'finish', arguments: { summary: 'nothing to change' } }] })
+
+    const result = await runAgent(base)
+
+    expect(github.openPullRequest).not.toHaveBeenCalled()
+    expect(result.prUrl).toBeNull()
+  })
+
+  it('truncates an overly long task into a valid PR title', async () => {
+    const longTask = 'x'.repeat(400)
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'write_file', arguments: { path: 'a.txt', content: 'hi' } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+    vi.mocked(github.getFileSha).mockResolvedValue(null)
+
+    await runAgent({ ...base, task: longTask })
+
+    const title = vi.mocked(github.openPullRequest).mock.calls[0][2]
+    expect(title.length).toBeLessThanOrEqual(256)
+  })
+
+  it('omits the tool_calls key on an assistant message when the model made no tool calls that turn', async () => {
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: 'thinking out loud', toolCalls: [] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    const secondCallMessages = vi.mocked(agentClient.callAgentModel).mock.calls[1][2]
+    const assistantMsg = secondCallMessages.find((m: any) => m.content === 'thinking out loud')
+    expect(assistantMsg).toBeDefined()
+    expect('tool_calls' in assistantMsg!).toBe(false)
+  })
+
+  it('surfaces a malformed tool-call (parseError) as a tool-error result instead of invoking the tool', async () => {
+    const badCall: AgentToolCall = { id: '1', name: 'write_file', arguments: {}, parseError: 'Could not parse JSON arguments for write_file.' }
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [badCall] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    expect(github.putFileContent).not.toHaveBeenCalled()
+    const secondCallMessages = vi.mocked(agentClient.callAgentModel).mock.calls[1][2]
+    const toolResult = secondCallMessages.find((m: any) => m.tool_call_id === '1')
+    expect(toolResult!.content).toMatch(/could not parse/i)
   })
 })

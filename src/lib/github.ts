@@ -3,6 +3,7 @@ const GITHUB_API_URL = 'https://api.github.com'
 async function githubFetch(token: string, path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${GITHUB_API_URL}${path}`, {
     ...init,
+    cache: 'no-store',
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
@@ -11,6 +12,20 @@ async function githubFetch(token: string, path: string, init?: RequestInit): Pro
       ...init?.headers,
     },
   })
+}
+
+/**
+ * Percent-encodes a repo-relative file path for use in a GitHub Contents API
+ * URL, segment by segment, and rejects `.`/`..`/empty segments so a
+ * model-controlled path can never escape `/contents/{path}` into another
+ * GitHub endpoint or another repo.
+ */
+function encodeRepoPath(path: string): string {
+  const segments = path.split('/')
+  if (segments.length === 0 || segments.some((s) => s === '' || s === '.' || s === '..')) {
+    throw new Error(`Invalid file path: ${path}`)
+  }
+  return segments.map(encodeURIComponent).join('/')
 }
 
 async function githubJson<T>(token: string, path: string, init?: RequestInit): Promise<T> {
@@ -52,21 +67,22 @@ export interface GitHubRepo {
   defaultBranch: string
 }
 
-export async function listRepos(token: string): Promise<GitHubRepo[]> {
+export async function listRepos(token: string, signal?: AbortSignal): Promise<GitHubRepo[]> {
   const repos = await githubJson<{ full_name: string; default_branch: string }[]>(
     token,
-    '/user/repos?per_page=100&sort=pushed'
+    '/user/repos?per_page=100&sort=pushed',
+    { signal }
   )
   return repos.map((r) => ({ fullName: r.full_name, defaultBranch: r.default_branch }))
 }
 
-export async function getDefaultBranch(token: string, repo: string): Promise<string> {
-  const data = await githubJson<{ default_branch: string }>(token, `/repos/${repo}`)
+export async function getDefaultBranch(token: string, repo: string, signal?: AbortSignal): Promise<string> {
+  const data = await githubJson<{ default_branch: string }>(token, `/repos/${repo}`, { signal })
   return data.default_branch
 }
 
-export async function getRefSha(token: string, repo: string, branch: string): Promise<string> {
-  const data = await githubJson<{ object: { sha: string } }>(token, `/repos/${repo}/git/ref/heads/${branch}`)
+export async function getRefSha(token: string, repo: string, branch: string, signal?: AbortSignal): Promise<string> {
+  const data = await githubJson<{ object: { sha: string } }>(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`, { signal })
   return data.object.sha
 }
 
@@ -79,8 +95,8 @@ function fromBase64(b64: string): string {
   return decodeURIComponent(escape(atob(b64.replace(/\n/g, ''))))
 }
 
-export async function getFileContent(token: string, repo: string, path: string, ref: string): Promise<GitHubFile | null> {
-  const res = await githubFetch(token, `/repos/${repo}/contents/${path}?ref=${ref}`)
+async function fetchContentsEntry(token: string, repo: string, path: string, ref: string, signal?: AbortSignal): Promise<{ content: unknown; sha: string } | null> {
+  const res = await githubFetch(token, `/repos/${repo}/contents/${encodeRepoPath(path)}?ref=${encodeURIComponent(ref)}`, { signal })
   if (res.status === 404) {
     return null
   }
@@ -89,21 +105,44 @@ export async function getFileContent(token: string, repo: string, path: string, 
     throw new Error(formatGitHubError(res.status, body.message))
   }
   const data = await res.json()
-  return { content: fromBase64(data.content), sha: data.sha }
+  if (Array.isArray(data)) {
+    throw new Error(`File is a directory, not a file: ${path}`)
+  }
+  return data
 }
 
-export async function listRepoTree(token: string, repo: string, branch: string): Promise<string[]> {
+export async function getFileContent(token: string, repo: string, path: string, ref: string, signal?: AbortSignal): Promise<GitHubFile | null> {
+  const data = await fetchContentsEntry(token, repo, path, ref, signal)
+  if (data === null) {
+    return null
+  }
+  try {
+    return { content: fromBase64(String(data.content)), sha: data.sha }
+  } catch {
+    throw new Error(`File is not valid UTF-8 text (likely binary): ${path}`)
+  }
+}
+
+/** Reads a file's blob sha without decoding its content, so it works for binary files and still 404s cleanly. */
+export async function getFileSha(token: string, repo: string, path: string, ref: string, signal?: AbortSignal): Promise<string | null> {
+  const data = await fetchContentsEntry(token, repo, path, ref, signal)
+  return data === null ? null : data.sha
+}
+
+export async function listRepoTree(token: string, repo: string, branch: string, signal?: AbortSignal): Promise<string[]> {
   const data = await githubJson<{ tree: { path: string; type: string }[] }>(
     token,
-    `/repos/${repo}/git/trees/${branch}?recursive=1`
+    `/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+    { signal }
   )
   return data.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path)
 }
 
-export async function createBranch(token: string, repo: string, newBranch: string, fromSha: string): Promise<void> {
+export async function createBranch(token: string, repo: string, newBranch: string, fromSha: string, signal?: AbortSignal): Promise<void> {
   await githubJson(token, `/repos/${repo}/git/refs`, {
     method: 'POST',
     body: JSON.stringify({ ref: `refs/heads/${newBranch}`, sha: fromSha }),
+    signal,
   })
 }
 
@@ -118,9 +157,10 @@ export async function putFileContent(
   content: string,
   message: string,
   branch: string,
-  sha: string | null
+  sha: string | null,
+  signal?: AbortSignal
 ): Promise<void> {
-  await githubJson(token, `/repos/${repo}/contents/${path}`, {
+  await githubJson(token, `/repos/${repo}/contents/${encodeRepoPath(path)}`, {
     method: 'PUT',
     body: JSON.stringify({
       message,
@@ -128,6 +168,7 @@ export async function putFileContent(
       branch,
       ...(sha ? { sha } : {}),
     }),
+    signal,
   })
 }
 
@@ -137,11 +178,13 @@ export async function openPullRequest(
   title: string,
   body: string,
   head: string,
-  base: string
+  base: string,
+  signal?: AbortSignal
 ): Promise<string> {
   const data = await githubJson<{ html_url: string }>(token, `/repos/${repo}/pulls`, {
     method: 'POST',
     body: JSON.stringify({ title, body, head, base }),
+    signal,
   })
   return data.html_url
 }
