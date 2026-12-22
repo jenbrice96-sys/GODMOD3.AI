@@ -18,6 +18,14 @@ const MAX_PR_TITLE_LENGTH = 256
 /** A read failure caused by the file's shape, not the GitHub API — recoverable: report it back to the model, don't kill the run. */
 const RECOVERABLE_READ_ERROR = /^(File is a directory, not a file:|File is not valid UTF-8 text)/
 
+/** Cuts text to at most maxBytes of UTF-8, or returns null if it already fits. Never splits a character. */
+function truncateToBytes(text: string, maxBytes: number): string | null {
+  const bytes = new TextEncoder().encode(text)
+  if (bytes.length <= maxBytes) return null
+  // `stream: true` drops an incomplete trailing character instead of emitting U+FFFD.
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.subarray(0, maxBytes), { stream: true })
+}
+
 function slugify(task: string): string {
   return task.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task'
 }
@@ -111,7 +119,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         let result: string
         if (call.name === 'list_files') {
           onStep('Listing files...')
-          result = JSON.stringify(await listRepoTree(githubToken, repo, branch, signal))
+          const { paths, truncated } = await listRepoTree(githubToken, repo, branch, signal)
+          result = JSON.stringify(paths)
+          if (truncated) {
+            result += '\n...[incomplete: this repository is too large for GitHub to list in full. Files missing from this list may still exist; use read_file to check a path before creating it.]'
+          }
         } else if (call.name === 'read_file') {
           const path = String(call.arguments.path)
           if (!isSafeRepoPath(path)) {
@@ -122,10 +134,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
               const file = await getFileContent(githubToken, repo, path, branch, signal)
               if (file === null) {
                 result = 'File not found.'
-              } else if (file.content.length > MAX_FILE_BYTES) {
-                result = `${file.content.slice(0, MAX_FILE_BYTES)}\n...[truncated, file exceeds ${MAX_FILE_BYTES} bytes]`
               } else {
-                result = file.content
+                const cut = truncateToBytes(file.content, MAX_FILE_BYTES)
+                result = cut === null ? file.content : `${cut}\n...[truncated, file exceeds ${MAX_FILE_BYTES} bytes]`
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err)
@@ -138,7 +149,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           const content = String(call.arguments.content)
           if (!isSafeRepoPath(path)) {
             result = `Invalid file path: ${path}`
-          } else if (content.length > MAX_FILE_BYTES) {
+          } else if (new TextEncoder().encode(content).length > MAX_FILE_BYTES) {
             result = `File exceeds the ${MAX_FILE_BYTES}-byte limit; write a smaller file or split the change.`
           } else {
             onStep(`Writing ${path}...`)

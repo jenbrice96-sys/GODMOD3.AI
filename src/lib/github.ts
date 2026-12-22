@@ -1,4 +1,5 @@
 const GITHUB_API_URL = 'https://api.github.com'
+const REPOS_PER_PAGE = 100
 
 async function githubFetch(token: string, path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${GITHUB_API_URL}${path}`, {
@@ -54,7 +55,7 @@ export function formatGitHubError(status: number, message?: string, errors?: { m
     return 'Your GitHub token is invalid or expired. Go to Settings → Agent and enter a valid token from [github.com/settings/tokens](https://github.com/settings/tokens).'
   }
   if (status === 403) {
-    return 'GitHub denied the request — you may be rate-limited, or your token may lack the needed scope (repo contents and pull requests).'
+    return 'GitHub denied the request — you may be rate-limited, or your token may lack access. A classic token needs the `repo` scope; a fine-grained token needs read and write access to Contents and Pull requests on this repo.'
   }
   if (status === 404) {
     return withDetail('The repository, branch, or file was not found — or your token lacks access to it. Check its scopes at [github.com/settings/tokens](https://github.com/settings/tokens).')
@@ -77,12 +78,16 @@ export interface GitHubRepo {
 }
 
 export async function listRepos(token: string, signal?: AbortSignal): Promise<GitHubRepo[]> {
-  const repos = await githubJson<{ full_name: string; default_branch: string }[]>(
-    token,
-    '/user/repos?per_page=100&sort=pushed',
-    { signal }
-  )
-  return repos.map((r) => ({ fullName: r.full_name, defaultBranch: r.default_branch }))
+  const repos: GitHubRepo[] = []
+  for (let page = 1; ; page++) {
+    const batch = await githubJson<{ full_name: string; default_branch: string }[]>(
+      token,
+      `/user/repos?per_page=${REPOS_PER_PAGE}&sort=pushed&page=${page}`,
+      { signal }
+    )
+    repos.push(...batch.map((r) => ({ fullName: r.full_name, defaultBranch: r.default_branch })))
+    if (batch.length < REPOS_PER_PAGE) return repos
+  }
 }
 
 export async function getDefaultBranch(token: string, repo: string, signal?: AbortSignal): Promise<string> {
@@ -138,13 +143,22 @@ export async function getFileSha(token: string, repo: string, path: string, ref:
   return data === null ? null : data.sha
 }
 
-export async function listRepoTree(token: string, repo: string, branch: string, signal?: AbortSignal): Promise<string[]> {
-  const data = await githubJson<{ tree: { path: string; type: string }[] }>(
+export interface RepoTree {
+  paths: string[]
+  /** GitHub caps recursive tree responses; true means some paths are missing. */
+  truncated: boolean
+}
+
+export async function listRepoTree(token: string, repo: string, branch: string, signal?: AbortSignal): Promise<RepoTree> {
+  const data = await githubJson<{ tree: { path: string; type: string }[]; truncated?: boolean }>(
     token,
     `/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
     { signal }
   )
-  return data.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path)
+  return {
+    paths: data.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path),
+    truncated: data.truncated === true,
+  }
 }
 
 export async function createBranch(token: string, repo: string, newBranch: string, fromSha: string, signal?: AbortSignal): Promise<void> {

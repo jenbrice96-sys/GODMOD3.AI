@@ -180,8 +180,6 @@ export interface AppState {
   agentEnabled: boolean
   agentRepo: string | null
   agentModel: string
-  agentStatus: 'idle' | 'running' | 'done' | 'error'
-  agentLog: string[]
 
   // Computed
   currentConversation: Conversation | null
@@ -272,9 +270,6 @@ export interface AppState {
   setAgentEnabled: (enabled: boolean) => void
   setAgentRepo: (repo: string | null) => void
   setAgentModel: (model: string) => void
-  setAgentStatus: (status: 'idle' | 'running' | 'done' | 'error') => void
-  appendAgentLog: (line: string) => void
-  resetAgentRun: () => void
 
   // Backup / restore
   restoreBackup: (data: Record<string, unknown>) => void
@@ -439,8 +434,6 @@ export const useStore = create<AppState>()(
       agentEnabled: false,
       agentRepo: null,
       agentModel: '',
-      agentStatus: 'idle' as const,
-      agentLog: [],
 
       // Computed getter
       get currentConversation() {
@@ -740,9 +733,6 @@ export const useStore = create<AppState>()(
       setAgentEnabled: (agentEnabled) => set({ agentEnabled }),
       setAgentRepo: (agentRepo) => set({ agentRepo }),
       setAgentModel: (agentModel) => set({ agentModel }),
-      setAgentStatus: (agentStatus) => set({ agentStatus }),
-      appendAgentLog: (line) => set((s) => ({ agentLog: [...s.agentLog, line] })),
-      resetAgentRun: () => set({ agentStatus: 'idle', agentLog: [] }),
 
       // Restore from a full backup export — only sets keys that exist in the import
       restoreBackup: (data) => set((state) => {

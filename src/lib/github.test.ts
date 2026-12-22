@@ -17,6 +17,22 @@ describe('github.ts', () => {
     expect(init.headers.Authorization).toBe('Bearer tok')
   })
 
+  it('listRepos keeps fetching pages until a short one, passing the AbortSignal to each', async () => {
+    const page = (n: number, size: number) =>
+      Array.from({ length: size }, (_, i) => ({ full_name: `me/p${n}-${i}`, default_branch: 'main' }))
+    ;(fetch as any).mockImplementation(async (url: string) => {
+      const n = Number(new URL(url).searchParams.get('page') ?? '1')
+      return { ok: true, json: async () => page(n, n < 3 ? 100 : 5) }
+    })
+    const controller = new AbortController()
+
+    const repos = await listRepos('tok', controller.signal)
+
+    expect(repos).toHaveLength(205)
+    expect(new Set(repos.map((r) => r.fullName)).size).toBe(205)
+    expect((fetch as any).mock.calls.map((c: any) => c[1].signal)).toEqual(Array(3).fill(controller.signal))
+  })
+
   it('getDefaultBranch reads default_branch off GET /repos/{repo}', async () => {
     ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ default_branch: 'main' }) })
     expect(await getDefaultBranch('tok', 'me/repo')).toBe('main')
@@ -38,6 +54,12 @@ describe('github.ts', () => {
     const msg = formatGitHubError(404, 'Not Found')
     expect(msg).toMatch(/scope|access/i)
     expect(msg).toContain('Not Found')
+  })
+
+  it('formatGitHubError: a 403 says what both token types need', () => {
+    const msg = formatGitHubError(403)
+    expect(msg).toMatch(/classic.*`repo`/i)
+    expect(msg).toMatch(/fine-grained.*contents.*pull requests/i)
   })
 
   it('formatGitHubError: a 422 includes GitHub\'s per-field error details, not just the summary', () => {
@@ -117,7 +139,15 @@ describe('github.ts', () => {
         { path: 'src/b.ts', type: 'blob' },
       ] }),
     })
-    expect(await listRepoTree('tok', 'me/repo', 'main')).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(await listRepoTree('tok', 'me/repo', 'main')).toEqual({ paths: ['src/a.ts', 'src/b.ts'], truncated: false })
+  })
+
+  it('listRepoTree reports when GitHub truncated the tree', async () => {
+    ;(fetch as any).mockResolvedValue({
+      ok: true,
+      json: async () => ({ tree: [{ path: 'a.ts', type: 'blob' }], truncated: true }),
+    })
+    expect(await listRepoTree('tok', 'me/repo', 'main')).toEqual({ paths: ['a.ts'], truncated: true })
   })
 
   it('createBranch POSTs a new ref from the given sha', async () => {

@@ -70,10 +70,46 @@ describe('runAgent', () => {
     expect(github.putFileContent).not.toHaveBeenCalled()
   })
 
+  it('measures the write cap in UTF-8 bytes, not characters', async () => {
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'write_file', arguments: { path: 'big.txt', content: '€'.repeat(100_000) } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    expect(github.putFileContent).not.toHaveBeenCalled()
+  })
+
+  it('truncates a read at the byte cap without splitting a character', async () => {
+    vi.mocked(github.getFileContent).mockResolvedValue({ content: '€'.repeat(100_000), sha: 's' })
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'read_file', arguments: { path: 'big.txt' } }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    const toolResult = vi.mocked(agentClient.callAgentModel).mock.calls[1][2].find((m) => m.tool_call_id === '1')
+    // 200,000 bytes hold 66,666 whole three-byte characters.
+    expect(toolResult!.content).toBe(`${'€'.repeat(66_666)}\n...[truncated, file exceeds 200000 bytes]`)
+  })
+
+  it.each([true, false])('list_files tells the model whether the listing is incomplete (truncated: %s)', async (truncated) => {
+    vi.mocked(github.listRepoTree).mockResolvedValue({ paths: ['a.ts'], truncated })
+    vi.mocked(agentClient.callAgentModel)
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '1', name: 'list_files', arguments: {} }] })
+      .mockResolvedValueOnce({ content: null, toolCalls: [{ id: '2', name: 'finish', arguments: { summary: 'done' } }] })
+
+    await runAgent(base)
+
+    const toolResult = vi.mocked(agentClient.callAgentModel).mock.calls[1][2].find((m) => m.tool_call_id === '1')
+    expect(toolResult!.content).toContain('["a.ts"]')
+    expect(/incomplete/i.test(toolResult!.content)).toBe(truncated)
+  })
+
   it('throws an iteration-limit error after exactly the capped number of model calls when finish is never called', async () => {
     vi.mocked(agentClient.callAgentModel)
       .mockResolvedValue({ content: null, toolCalls: [{ id: 'x', name: 'list_files', arguments: {} }] })
-    vi.mocked(github.listRepoTree).mockResolvedValue([])
+    vi.mocked(github.listRepoTree).mockResolvedValue({ paths: [], truncated: false })
 
     await expect(runAgent(base)).rejects.toThrow(/iteration/i)
     expect(agentClient.callAgentModel).toHaveBeenCalledTimes(25)
@@ -82,7 +118,7 @@ describe('runAgent', () => {
   it('iteration-limit error names the abandoned branch so it can be cleaned up', async () => {
     vi.mocked(agentClient.callAgentModel)
       .mockResolvedValue({ content: null, toolCalls: [{ id: 'x', name: 'list_files', arguments: {} }] })
-    vi.mocked(github.listRepoTree).mockResolvedValue([])
+    vi.mocked(github.listRepoTree).mockResolvedValue({ paths: [], truncated: false })
 
     await expect(runAgent(base)).rejects.toThrow(/godmod3-agent\//)
   })
