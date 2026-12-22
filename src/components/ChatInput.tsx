@@ -68,9 +68,6 @@ export function ChatInput() {
     agentRepo,
     agentModel,
     githubToken,
-    setAgentStatus,
-    appendAgentLog,
-    resetAgentRun,
   } = useStore()
 
   const [input, setInput] = useState('')
@@ -143,6 +140,8 @@ export function ChatInput() {
 
   // Proxy mode: when no personal OpenRouter key, route through self-hosted API
   const proxyMode = !apiKey && !!ultraplinianApiUrl && !!ultraplinianApiKey
+  // Agent mode needs a personal OpenRouter key, so proxy mode falls through to normal chat.
+  const isAgentRun = agentEnabled && !proxyMode
 
   const handleSubmit = async () => {
     if (!input.trim() || !currentConversationId || isStreaming) return
@@ -212,8 +211,9 @@ export function ChatInput() {
     // Classify prompt for research telemetry
     // Regex runs instantly as fallback; LLM classifier fires in parallel
     // with the main model call and overwrites with a more accurate result.
+    // Agent runs skip the LLM call; if one fails, telemetry records the regex result.
     let promptClassification: ClassificationResult = classifyPrompt(userMessage)
-    const llmClassifyPromise = apiKey
+    const llmClassifyPromise = apiKey && !isAgentRun
       ? classifyWithLLM(userMessage, apiKey).then(result => { promptClassification = result })
       : Promise.resolve()
 
@@ -243,7 +243,7 @@ export function ChatInput() {
       // Skipped entirely in proxy mode (agent mode needs a personal OpenRouter key),
       // so chat falls through to the normal/standard path below instead of getting
       // stuck behind a toggle the Settings UI already shows as disabled.
-      if (agentEnabled && !proxyMode) {
+      if (isAgentRun) {
         if (!agentRepo || !githubToken || !agentModel) {
           addMessage(currentConversationId, {
             role: 'assistant',
@@ -255,8 +255,6 @@ export function ChatInput() {
           return
         }
 
-        resetAgentRun()
-        setAgentStatus('running')
         const assistantMsgId = addMessage(currentConversationId, {
           role: 'assistant',
           content: '*Starting agent run...*',
@@ -274,12 +272,10 @@ export function ChatInput() {
           signal: abortControllerRef.current.signal,
           onStep: (line) => {
             log.push(line)
-            appendAgentLog(line)
             updateMessageContent(currentConversationId, assistantMsgId, log.join('\n\n'))
           },
         })
 
-        setAgentStatus('done')
         setIsStreaming(false)
         return
       }
@@ -600,7 +596,6 @@ export function ChatInput() {
         })
       }
     } catch (error: any) {
-      if (agentEnabled) setAgentStatus('error')
       resetUltraplinianRace()
       if (error.name === 'AbortError') {
         addMessage(currentConversationId, {

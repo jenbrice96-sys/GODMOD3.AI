@@ -125,9 +125,8 @@ itself once a pull request is open for review. No per-step approval.
     continuing an existing PR is out of scope for v1.
   - Only one run at a time: submitting while a run is active is not
     supported, the same way ULTRAPLINIAN disables the input while
-    racing. Store state for an in-progress run (status/current
-    step/log lines) is a single flat slice, not something keyed by
-    run id.
+    racing. An in-progress run keeps no store state of its own: its log
+    lives in the transcript message and `isStreaming` marks it active.
 - **Proxy-mode users (no personal OpenRouter key, relying on the
   self-hosted server's shared key via `sendMessageViaProxy`) cannot use
   Agent mode** — it's a direct consequence of Agent mode being
@@ -136,8 +135,7 @@ itself once a pull request is open for review. No per-step approval.
   it's discoverable but clearly gated, rather than silently missing.
 - **Store additions** (`src/store/index.ts`): `githubToken: string`,
   `agentEnabled: boolean`, `agentRepo: string | null`,
-  `agentModel: string`, plus the single in-progress-run slice above —
-  same persistence pattern as existing fields.
+  `agentModel: string` — same persistence pattern as existing fields.
 - **Settings**: a "GitHub" section in `SettingsModal.tsx` next to the
   OpenRouter key section — token field, a link to GitHub's token-scopes
   page, and the repo picker (populated by calling `github.ts`'s list

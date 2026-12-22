@@ -79,4 +79,11 @@ describe('agentClient.ts', () => {
     })
     expect(await listToolCapableModels('key')).toEqual([{ id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet' }])
   })
+
+  it('listToolCapableModels forwards an AbortSignal so a stale lookup can be cancelled', async () => {
+    ;(fetch as any).mockResolvedValue({ ok: true, json: async () => ({ data: [] }) })
+    const controller = new AbortController()
+    await listToolCapableModels('key', controller.signal)
+    expect((fetch as any).mock.calls[0][1].signal).toBe(controller.signal)
+  })
 })

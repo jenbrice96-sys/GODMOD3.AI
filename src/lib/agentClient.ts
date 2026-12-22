@@ -114,13 +114,14 @@ export interface AgentModelOption {
   name: string
 }
 
-export async function listToolCapableModels(apiKey: string): Promise<AgentModelOption[]> {
+export async function listToolCapableModels(apiKey: string, signal?: AbortSignal): Promise<AgentModelOption[]> {
   const response = await fetch(OPENROUTER_MODELS_URL, {
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'HTTP-Referer': 'https://godmod3.ai',
       'X-Title': 'GODMOD3.AI',
     },
+    signal,
   })
 
   if (!response.ok) {

@@ -1935,14 +1935,21 @@ function AgentTab() {
   useEffect(() => {
     if (!githubToken) {
       setRepos([])
+      setReposLoading(false)
+      setReposError(null)
       return
     }
+    const controller = new AbortController()
+    const { signal } = controller
     setReposLoading(true)
     setReposError(null)
-    listRepos(githubToken)
-      .then((result) => setRepos(result))
-      .catch((err) => setReposError(err instanceof Error ? err.message : formatGitHubError(0)))
-      .finally(() => setReposLoading(false))
+    listRepos(githubToken, signal)
+      .then((result) => { if (!signal.aborted) setRepos(result) })
+      .catch((err) => {
+        if (!signal.aborted) setReposError(err instanceof Error ? err.message : formatGitHubError(0))
+      })
+      .finally(() => { if (!signal.aborted) setReposLoading(false) })
+    return () => controller.abort()
   }, [githubToken])
 
   useEffect(() => {
@@ -1950,9 +1957,12 @@ function AgentTab() {
       setModels([])
       return
     }
-    listToolCapableModels(apiKey)
-      .then((result) => setModels(result))
-      .catch(() => setModels([]))
+    const controller = new AbortController()
+    const { signal } = controller
+    listToolCapableModels(apiKey, signal)
+      .then((result) => { if (!signal.aborted) setModels(result) })
+      .catch(() => { if (!signal.aborted) setModels([]) })
+    return () => controller.abort()
   }, [apiKey])
 
   return (
@@ -1983,7 +1993,7 @@ function AgentTab() {
       <div>
         <label className="text-sm font-semibold mb-2 block">GitHub Token</label>
         <p className="text-sm theme-secondary mb-2">
-          Stored locally, never sent to G0DM0D3 servers. Create one with repo and pull-request scopes at{' '}
+          Stored locally, never sent to G0DM0D3 servers. Create one at{' '}
           <a
             href="https://github.com/settings/tokens"
             target="_blank"
@@ -1993,13 +2003,17 @@ function AgentTab() {
             github.com/settings/tokens
           </a>
         </p>
+        <ul className="text-xs theme-secondary mb-2 list-disc pl-5 space-y-1">
+          <li>Classic token (ghp_...): tick the <code>repo</code> scope. For public repos only, <code>public_repo</code> is enough.</li>
+          <li>Fine-grained token (github_pat_...): select the repo, then give Contents and Pull requests read and write access.</li>
+        </ul>
         <div className="relative">
           <input
             type={showToken ? 'text' : 'password'}
             value={localToken}
             onChange={(e) => setLocalToken(e.target.value)}
             onBlur={handleTokenBlur}
-            placeholder="ghp_..."
+            placeholder="ghp_... or github_pat_..."
             className="w-full px-4 py-3 pr-20 bg-theme-dim border border-theme-primary rounded-lg
               focus:outline-none focus:glow-box"
           />
