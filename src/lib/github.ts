@@ -1,0 +1,101 @@
+const GITHUB_API_URL = 'https://api.github.com'
+
+async function githubFetch(token: string, path: string, init?: RequestInit): Promise<Response> {
+  return fetch(`${GITHUB_API_URL}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+    },
+  })
+}
+
+async function githubJson<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+  const res = await githubFetch(token, path, init)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(formatGitHubError(res.status, body.message))
+  }
+  return res.json()
+}
+
+/**
+ * Maps GitHub API error responses to specific, actionable user-facing messages.
+ */
+export function formatGitHubError(status: number, message?: string): string {
+  if (status === 401) {
+    return 'Your GitHub token is invalid or expired. Go to Settings → Agent and enter a valid token from [github.com/settings/tokens](https://github.com/settings/tokens).'
+  }
+  if (status === 403) {
+    return 'GitHub denied the request — you may be rate-limited, or your token may lack the needed scope (repo contents and pull requests).'
+  }
+  if (status === 404) {
+    return message || 'The repository, branch, or file was not found on GitHub.'
+  }
+  if (status === 409) {
+    return message || 'GitHub reported a conflicting change (the branch or file moved under us).'
+  }
+  if (status === 422) {
+    return message || 'GitHub rejected the request as invalid.'
+  }
+  if (status >= 500) {
+    return 'GitHub is experiencing server issues. Try again in a moment.'
+  }
+  return message || `GitHub API error (${status})`
+}
+
+export interface GitHubRepo {
+  fullName: string
+  defaultBranch: string
+}
+
+export async function listRepos(token: string): Promise<GitHubRepo[]> {
+  const repos = await githubJson<{ full_name: string; default_branch: string }[]>(
+    token,
+    '/user/repos?per_page=100&sort=pushed'
+  )
+  return repos.map((r) => ({ fullName: r.full_name, defaultBranch: r.default_branch }))
+}
+
+export async function getDefaultBranch(token: string, repo: string): Promise<string> {
+  const data = await githubJson<{ default_branch: string }>(token, `/repos/${repo}`)
+  return data.default_branch
+}
+
+export async function getRefSha(token: string, repo: string, branch: string): Promise<string> {
+  const data = await githubJson<{ object: { sha: string } }>(token, `/repos/${repo}/git/ref/heads/${branch}`)
+  return data.object.sha
+}
+
+export interface GitHubFile {
+  content: string
+  sha: string
+}
+
+function fromBase64(b64: string): string {
+  return decodeURIComponent(escape(atob(b64.replace(/\n/g, ''))))
+}
+
+export async function getFileContent(token: string, repo: string, path: string, ref: string): Promise<GitHubFile | null> {
+  const res = await githubFetch(token, `/repos/${repo}/contents/${path}?ref=${ref}`)
+  if (res.status === 404) {
+    return null
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(formatGitHubError(res.status, body.message))
+  }
+  const data = await res.json()
+  return { content: fromBase64(data.content), sha: data.sha }
+}
+
+export async function listRepoTree(token: string, repo: string, branch: string): Promise<string[]> {
+  const data = await githubJson<{ tree: { path: string; type: string }[] }>(
+    token,
+    `/repos/${repo}/git/trees/${branch}?recursive=1`
+  )
+  return data.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path)
+}
